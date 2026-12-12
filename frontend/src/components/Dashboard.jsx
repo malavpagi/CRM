@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { apiRequest } from '../api';
 import { STATUSES, isLeadOverdue } from '../utils/leadUtils';
 import LeadModal from './LeadModal';
@@ -18,12 +18,7 @@ export default function Dashboard({ user, onLogout }) {
     setLoading(true);
     setError('');
     try {
-      const params = new URLSearchParams();
-      if (search.trim()) params.set('search', search.trim());
-      if (statusFilter !== 'All') params.set('status', statusFilter);
-
-      const query = params.toString() ? `?${params.toString()}` : '';
-      const data = await apiRequest(`/leads${query}`);
+      const data = await apiRequest('/leads');
       setLeads(data);
     } catch (err) {
       if (err.status === 401) {
@@ -34,10 +29,10 @@ export default function Dashboard({ user, onLogout }) {
     } finally {
       setLoading(false);
     }
-  }, [search, statusFilter, onLogout]);
+  }, [onLogout]);
 
   useEffect(() => {
-    const timer = setTimeout(fetchLeads, 200); // light debounce while typing
+    const timer = setTimeout(fetchLeads, 0);
     return () => clearTimeout(timer);
   }, [fetchLeads]);
 
@@ -61,19 +56,30 @@ export default function Dashboard({ user, onLogout }) {
     await fetchLeads();
   }
 
-  const overdueCount = leads.filter(isLeadOverdue).length;
+  const statusCounts = useMemo(
+    () => Object.fromEntries(STATUSES.map((status) => [status, leads.filter((lead) => lead.status === status).length])),
+    [leads]
+  );
+  const overdueCount = useMemo(() => leads.filter(isLeadOverdue).length, [leads]);
+  const visibleLeads = useMemo(() => {
+    const normalizedSearch = search.trim().toLowerCase();
+    return leads.filter((lead) => {
+      const matchesSearch = !normalizedSearch || lead.name.toLowerCase().includes(normalizedSearch);
+      const matchesStatus = statusFilter === 'All' || lead.status === statusFilter;
+      return matchesSearch && matchesStatus;
+    });
+  }, [leads, search, statusFilter]);
 
   return (
     <div className="container">
       <header className="topbar">
-        <div>
-          <h1>Sales Leads</h1>
-          <p className="subtitle">
-            Signed in as <strong>{user.name}</strong> &middot; {leads.length} shown &middot;{' '}
-            <span className={overdueCount > 0 ? 'text-danger' : ''}>
-              {overdueCount} overdue
-            </span>
-          </p>
+        <div className="topbar-brand">
+          <div className="brand-mark" aria-hidden="true">S</div>
+          <div>
+            <p className="eyebrow">SALES WORKSPACE</p>
+            <h1>Lead dashboard</h1>
+            <p className="subtitle">Welcome back, <strong>{user.name}</strong></p>
+          </div>
         </div>
 
         <div className="topbar-actions">
@@ -86,32 +92,91 @@ export default function Dashboard({ user, onLogout }) {
         </div>
       </header>
 
-      <section className="card">
-        <div className="controls">
-          <input
-            type="text"
-            className="search-input"
-            placeholder="Search leads by name..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-            <option value="All">All Statuses</option>
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
+      <section className="dashboard-intro">
+        <div>
+          <p className="eyebrow">OVERVIEW</p>
+          <h2>Your pipeline at a glance</h2>
+          <p className="section-description">Track every opportunity and keep your next follow-up on schedule.</p>
         </div>
+        <div className={`follow-up-summary ${overdueCount > 0 ? 'has-overdue' : ''}`}>
+          <span className="follow-up-dot" aria-hidden="true" />
+          <span><strong>{overdueCount}</strong> overdue follow-up{overdueCount === 1 ? '' : 's'}</span>
+        </div>
+      </section>
 
+      <section className="stats-grid" aria-label="Lead counts by status">
+        <button
+          type="button"
+          className={`stat-card stat-total ${statusFilter === 'All' ? 'is-selected' : ''}`}
+          onClick={() => setStatusFilter('All')}
+          aria-pressed={statusFilter === 'All'}
+        >
+          <span className="stat-label">Total leads</span>
+          <span className="stat-value">{leads.length}</span>
+          <span className="stat-detail">Across your pipeline</span>
+        </button>
+        {STATUSES.map((status) => (
+          <button
+            type="button"
+            key={status}
+            className={`stat-card stat-${status.toLowerCase()} ${statusFilter === status ? 'is-selected' : ''}`}
+            onClick={() => setStatusFilter(statusFilter === status ? 'All' : status)}
+            aria-pressed={statusFilter === status}
+          >
+            <span className="stat-label">{status}</span>
+            <span className="stat-value">{statusCounts[status]}</span>
+            <span className="stat-detail">View {status.toLowerCase()} leads</span>
+          </button>
+        ))}
+      </section>
+
+      <section className="card leads-card">
+        <div className="leads-heading">
+          <div>
+            <h2>All leads</h2>
+            <p className="section-description">
+              Showing {visibleLeads.length} of {leads.length} lead{leads.length === 1 ? '' : 's'}
+            </p>
+          </div>
+          <div className="controls">
+            <label className="search-wrap">
+              <span className="search-icon" aria-hidden="true">⌕</span>
+              <input
+                type="search"
+                className="search-input"
+                placeholder="Search by name..."
+                aria-label="Search leads by name"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+
+            <label className="filter-label">
+              <span className="sr-only">Filter by status</span>
+              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                <option value="All">All statuses</option>
+                {STATUSES.map((status) => (
+                  <option key={status} value={status}>
+                    {status}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
         {error && <div className="alert error">{error}</div>}
 
         {loading ? (
-          <p className="empty-state">Loading leads...</p>
+          <p className="empty-state">Loading your leads...</p>
         ) : leads.length === 0 ? (
-          <p className="empty-state">No leads match your current search/filter.</p>
+          <div className="empty-state">
+            <p>No leads yet. Add your first lead to get started.</p>
+            <button className="btn primary" onClick={() => setModalState({ mode: 'create' })}>
+              + Add your first lead
+            </button>
+          </div>
+        ) : visibleLeads.length === 0 ? (
+          <p className="empty-state">No leads match your current search or filter.</p>
         ) : (
           <div className="table-wrap">
             <table className="lead-table">
@@ -121,10 +186,11 @@ export default function Dashboard({ user, onLogout }) {
                   <th>Contact</th>
                   <th>Status</th>
                   <th>Follow-up Date</th>
+                  <th><span className="sr-only">Lead actions</span></th>
                 </tr>
               </thead>
               <tbody>
-                {leads.map((lead) => {
+                {visibleLeads.map((lead) => {
                   const overdue = isLeadOverdue(lead);
                   return (
                     <tr
@@ -139,7 +205,7 @@ export default function Dashboard({ user, onLogout }) {
                       </td>
                       <td>
                         {lead.email && <div>{lead.email}</div>}
-                        {lead.phone && <div>{lead.phone}</div>}
+                        {lead.phone && <div className="contact-phone">{lead.phone}</div>}
                       </td>
                       <td>
                         <span className={`badge status-${lead.status.toLowerCase()}`}>
@@ -147,12 +213,25 @@ export default function Dashboard({ user, onLogout }) {
                         </span>
                       </td>
                       <td>{lead.follow_up_date || '—'}</td>
+                      <td className="lead-actions">
+                        <button
+                          type="button"
+                          className="btn manage-btn"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setModalState({ mode: 'edit', lead });
+                          }}
+                          aria-label={`Manage ${lead.name}`}
+                        >
+                          Manage
+                        </button>
+                      </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-            <p className="hint">Tip: Click any lead row to edit details or delete it.</p>
+            <p className="hint">Select a lead or use Manage to update its details or delete it.</p>
           </div>
         )}
       </section>
